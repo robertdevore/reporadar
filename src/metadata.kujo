@@ -21,12 +21,16 @@ export func redact_remote_url(value) {
 // Accept old Git ISO and ISO-8601 dates; persist canonical UTC for indexed comparisons.
 export func normalize_commit_date(db, value) {
 	if value == null || value == "" { return "" }
+	return db_query(db, "SELECT " + commit_date_sql(value) + " AS date")[0]["date"]
+}
+
+/// SQL expression for the same normalization in snapshot queries and batched inserts.
+export func commit_date_sql(value) {
+	if value == null || value == "" { return "''" }
 	mut date = to_string(value)
 	if len(date) == 25 && char_at(date, 19) == " " {
 		date = substring(date, 0, 19) + substring(date, 20, 23) + ":" + substring(date, 23, 25)
 	}
 	mut safe = replace_str(date, "'", "''")
-	mut normalized = db_query(db, "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', '" + safe + "') AS date")[0]["date"]
-	if normalized == null { return "" }
-	return normalized
+	return "COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', '" + safe + "'), '')"
 }

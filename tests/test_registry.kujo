@@ -202,22 +202,24 @@ test_group "Registry — scan data helpers" {
 		assert_equal(changes[0]["file_path"], "new.txt")
 	}
 
-	test "store_repo_commits ignores duplicate hashes" {
+	test "store_repo_commits updates duplicate hashes across batches" {
 		let db = db_connect("sqlite", ":memory:")
 		db_execute(db, "CREATE TABLE repo_commits (id INTEGER PRIMARY KEY AUTOINCREMENT, repo_id INTEGER NOT NULL, commit_hash TEXT NOT NULL, short_hash TEXT NOT NULL, author TEXT NOT NULL, date TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))")
 		db_execute(db, "CREATE UNIQUE INDEX idx_repo_commits_repo_hash ON repo_commits (repo_id, commit_hash)")
 
-		let commits = [
-			{"hash": "abc123", "short_hash": "abc123", "author": "A", "date": "2024-01-01", "message": "one"},
-			{"hash": "abc123", "short_hash": "abc123", "author": "A", "date": "2024-01-01", "message": "one"},
-			{"hash": "def456", "short_hash": "def456", "author": "B", "date": "2024-01-02", "message": "two"}
-		]
+		mut commits = []
+		for i in range(0, 130) {
+			let hash = to_string(i)
+			commits = push(commits, {"hash": hash, "short_hash": hash, "author": "A", "date": "2024-01-01", "message": "original"})
+		}
+		commits = push(commits, {"hash": "0", "short_hash": "0", "author": "O'Neil", "date": "2026-01-01 00:30:00 +0530", "message": "O'Neil's update"})
 
 		store_repo_commits(db, 1, commits)
-		let rows = db_query(db, "SELECT * FROM repo_commits ORDER BY commit_hash ASC")
-		assert_equal(len(rows), 2)
-		assert_equal(rows[0]["commit_hash"], "abc123")
-		assert_equal(rows[1]["commit_hash"], "def456")
+		assert_equal(db_query(db, "SELECT count(*) AS total FROM repo_commits")[0]["total"], 130)
+		let updated = db_query(db, "SELECT * FROM repo_commits WHERE commit_hash='0'")[0]
+		assert_equal(updated["author"], "O'Neil")
+		assert_equal(updated["message"], "O'Neil's update")
+		assert_equal(updated["date"], "2025-12-31T19:00:00Z")
 	}
 
 	test "trim_repo_history removes old snapshots and file changes" {
