@@ -293,15 +293,23 @@ export func parse_commit_records(output) {
 	return commits
 }
 
+func read_commit_records(repo_path, count) {
+	return execute_status(git_inspect_prefix(repo_path) + " log -z --no-show-signature --max-count=" + to_string(count) + " --format=" + shell_quote("%H%x00%h%x00%an%x00%aI%x00%s") + " HEAD --")
+}
+
+func status_is_unborn(output) {
+	return starts_with(output, "## No commits yet on ") || starts_with(output, "## Initial commit on ")
+}
+
 /// Bounded reachable HEAD history. One extra record detects incomplete collection.
 /// A partial history is explicitly reported; callers must never label it complete.
 export func collect_history_report(repo_path, limit) {
 	if limit < 1 || limit > 10000 { throw("History limit must be between 1 and 10000") }
-	mut result = execute_status(git_inspect_prefix(repo_path) + " log -z --no-show-signature --max-count=" + to_string(limit + 1) + " --format=" + shell_quote("%H%x00%h%x00%an%x00%aI%x00%s") + " HEAD --")
+	mut result = read_commit_records(repo_path, limit + 1)
 	if !result.success || result.exitcode != 0 {
 		// An unborn HEAD has no history. Other failures remain errors, not empty success.
 		mut status = execute_status(git_inspect_prefix(repo_path) + " status --porcelain=v1 --branch --untracked-files=no")
-		if status.success && (starts_with(status.stdout, "## No commits yet on ") || starts_with(status.stdout, "## Initial commit on ")) {
+		if status.success && status_is_unborn(status.stdout) {
 			return {"commits":[],"complete":true,"limit":limit,"error":""}
 		}
 		throw("Could not collect Git commit history")
@@ -316,7 +324,14 @@ export func collect_history_report(repo_path, limit) {
 }
 
 export func get_latest_commit(repo_path) {
-	mut commits = collect_history_report(repo_path, 1)["commits"]
+	let result = read_commit_records(repo_path, 1)
+	mut commits = []
+	if result.success && result.exitcode == 0 {
+		commits = parse_commit_records(result.stdout)
+	} else {
+		let status = execute_status(git_inspect_prefix(repo_path) + " status --porcelain=v1 --branch --untracked-files=no")
+		if !status.success || status.exitcode != 0 || !status_is_unborn(status.stdout) { throw("Could not collect Git commit history") }
+	}
 	if len(commits) > 0 { return commits[0] }
 	return {"hash":"","short_hash":"","author":"","date":"","message":""}
 }
@@ -512,6 +527,7 @@ export func scan_repo_with_options(repo_path, enable_dependabot_alerts) {
 	result["changed_total"] = status_data["changed_total"]
 	result["file_changes"] = status_data["file_changes"]
 
+	mut commit = null
 	// Check for detached HEAD
 	if result["branch"] == "" || starts_with(result["branch"], "HEAD detached") || result["branch"] == "HEAD (no branch)" {
 		result["is_detached"] = 1
@@ -521,7 +537,6 @@ export func scan_repo_with_options(repo_path, enable_dependabot_alerts) {
 			mut head_ref = trim(head_result.stdout)
 			if head_ref == "HEAD" {
 				// Truly detached - use commit hash as branch
-				mut commit = null
 				try { commit = get_latest_commit(repo_path) } except err {
 					result["success"] = false
 					result["error"] = "Could not read latest Git commit metadata: " + to_string(err)
@@ -567,11 +582,12 @@ export func scan_repo_with_options(repo_path, enable_dependabot_alerts) {
 	}
 
 	// Get latest commit
-	mut commit = null
-	try { commit = get_latest_commit(repo_path) } except err {
-		result["success"] = false
-		result["error"] = "Could not read latest Git commit metadata: " + to_string(err)
-		return result
+	if commit == null {
+		try { commit = get_latest_commit(repo_path) } except err {
+			result["success"] = false
+			result["error"] = "Could not read latest Git commit metadata: " + to_string(err)
+			return result
+		}
 	}
 	result["latest_commit_hash"] = commit["hash"]
 	result["latest_commit_short_hash"] = commit["short_hash"]

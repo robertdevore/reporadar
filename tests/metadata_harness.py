@@ -27,12 +27,20 @@ def check(interpreter):
             assert r.returncode==0,(r.stdout,r.stderr)
             return r.stdout
         git('init');git('config','user.name','Fixture---not-a-date');git('config','user.email','fixture@example.invalid')
+        scan='from src.scanner import scan_repo\nprint(to_json(scan_repo('+json.dumps(str(repo))+')))'
+        unborn=snippet(scan)
+        assert unborn['success'] and unborn['latest_commit_hash']=='',unborn
         git('commit','--allow-empty','-m','subject --- preserved')
+        branch=git('symbolic-ref','--short','HEAD')
+        git('checkout','--detach','HEAD')
+        detached=snippet(scan)
+        assert detached['is_detached']==1 and detached['latest_commit_hash']==git('rev-parse','HEAD'),detached
+        assert detached['branch']=='(detached at '+detached['latest_commit_short_hash']+')',detached
+        git('checkout',branch)
         # Both global and per-repo configuration must not hide file-level untracked changes.
         (temp/'global').write_text('[status]\n showUntrackedFiles = no\n')
         git('config','status.showUntrackedFiles','no')
         (repo/'nested').mkdir();(repo/'nested'/'one').write_text('1');(repo/'nested'/'two').write_text('2')
-        scan='from src.scanner import scan_repo\nprint(to_json(scan_repo('+json.dumps(str(repo))+')))'
         scanned=snippet(scan)
         assert scanned['is_clean']==0 and scanned['untracked_count']==2,scanned
         assert scanned['latest_commit_author']=='Fixture---not-a-date'
